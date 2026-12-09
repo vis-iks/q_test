@@ -15,6 +15,7 @@ features + guides -> cross field -> poles -> separatrices (motorcycle graph)
 | `src/` | the C++ prototype |
 | `data/` | test meshes (from libigl-tutorial-data) and a guide file for the bumpy sphere |
 | `viewer/` | three.js viewer for the stages, plus the JSON and OBJ results it shows |
+| `PAPERS.md` | reading list of modern papers beyond QEx, mapped onto this prototype |
 | `explainer-2d/` | the interactive 2D explainer of the same pipeline (open `index.html` in a browser) |
 
 `deps/` and `build/` are not committed; the build steps below fetch and create them.
