@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quad Remeshing Pipelines</title>
+<meta name="claude:search" content="An interactive explainer and working 2D quad remesher. The page computes a cross field, poles, a motorcycle-graph patch layout, integer edge counts and a conforming quad mesh in the browser, and you can draw guide strokes to steer them. Four pipeline flavours (global parametrization, patch-based, Instant Meshes style, learned) are compared, with close-ups of quantization and QEx extraction. Also known as retopology or quadrangulation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer for someone building a remesher
+   IDEA a lab bench: the mechanism running live on a plate, the routes laid out as station maps
+   PICTURE a live 2D solver: triangles, cross field, singularities, patches, edge loops, with drawable guides
+   COLOUR plum-black ground, white ink, rose for guides, dusk for the field, mint and sky for valence 3 and 5
+   TYPE Inter Tight 300 display + Inter text
+   LAYOUT laptop: title band, then demo plate (2/3) beside step panel (1/3); phone: title, plate, steps, controls */
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#fff;--soft:#d9cfe0;--mute:#b3a6bd;--panel:#24162b;--line:#3a2843;--rose:#ff8fa3;--dusk:#8f7aa8;--mint:#7fe0c8;--sky:#8fd3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--rose)}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-weight:300;font-size:clamp(34px,5vw,52px);text-wrap:balance;max-width:20ch}
+h2{font-weight:300;font-size:clamp(28px,3.4vw,38px);margin-bottom:12px;text-wrap:balance}
+h3{font-weight:600;font-size:21px}
+.lead{max-width:68ch;color:var(--soft);margin:14px 0 0;font-size:17px}
+header.band{padding-bottom:20px}
+.demo{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.plate{background:#140a18;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;align-self:start;position:sticky;top:12px}
+.fig{position:relative;aspect-ratio:3/2.05;min-height:260px}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--soft)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.legend b{display:inline-block;width:18px;height:3px;margin-right:6px;vertical-align:3px;border-radius:2px}
+.side{display:flex;flex-direction:column;gap:14px}
+.steps{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.steps button{width:100%;text-align:left;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--soft);font:600 15px Inter,sans-serif;cursor:pointer;display:flex;justify-content:space-between;gap:10px}
+.steps button span{font-weight:400;color:var(--mute);font-size:13px}
+.steps button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.steps button[aria-pressed=true] span{color:#4a3a52}
+.steps button:focus-visible,.ctl button:focus-visible,.ctl input:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h3{margin-bottom:8px}
+.card p{margin:0 0 10px;color:var(--soft);font-size:15px}
+.card p:last-child{margin-bottom:0}
+.card strong{color:var(--ink)}
+.ctl{display:flex;flex-direction:column;gap:12px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button,.ctl .btn{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--rose);color:#2a0d16;border-color:var(--rose)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:14px;color:var(--soft)}
+input[type=range]{width:100%;accent-color:var(--rose);height:28px}
+.stats{font-size:13px;color:var(--mute)}
+.hint{font-size:13px;color:var(--mute);margin:0}
+.flv{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin-top:22px}
+.fl{border-top:1px solid var(--line);padding-top:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px 28px}
+.fl p{margin:6px 0 0;color:var(--soft);font-size:15px}
+.route{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.route li{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px;flex:1 1 140px;position:relative}
+.route li b{display:block;font-size:13px;color:var(--ink);margin-bottom:2px}
+.route li span{color:var(--mute);font-size:13px}
+.route li.key{border-color:var(--rose)}
+.pc{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:10px 24px;margin-top:12px;font-size:14px;color:var(--soft)}
+.pc div b{color:var(--ink);display:block;font-size:13px}
+.close{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px;margin-top:18px}
+figure{margin:0}
+figure svg{width:100%;height:auto;display:block;background:#140a18;border:1px solid var(--line);border-radius:10px}
+figcaption{font-size:14px;color:var(--soft);margin-top:10px}
+.todo{columns:2 320px;column-gap:36px;margin-top:14px;padding-left:20px;color:var(--soft)}
+.todo li{break-inside:avoid;margin-bottom:10px}
+.todo strong{color:var(--ink)}
+footer{font-size:13px;color:var(--mute)}
+@media(max-width:900px){.demo{grid-template-columns:minmax(0,1fr)}.plate{position:static}.fl{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>From raw triangles to clean quads, one step at a time</h1>
+<p class="lead">Almost every guided remesher runs the same five steps: clean the input, collect features and guides, solve a cross field, turn it into a globally consistent layout, then extract quads. The flavours below differ mainly in step four. The plate runs the patch-based route for real in 2D, from field to finished quads, in your browser. Draw on it to add a guide and watch the field, poles, patches, edge counts and quads follow.</p>
+</div></header>
+
+<section class="band" style="padding-top:8px"><div class="wrap demo">
+ <div class="plate">
+  <div class="fig"><canvas id="cv" aria-label="Live 2D quad remeshing demo. Drag to draw a guide stroke."></canvas></div>
+  <div class="legend">
+   <span><b style="background:#fff"></b>Boundary / sharp feature</span>
+   <span><b style="background:var(--rose)"></b>Guide stroke</span>
+   <span><i style="background:var(--mint)"></i>Valence-3 singularity</span>
+   <span><i style="background:var(--sky)"></i>Valence-5 singularity</span>
+  </div>
+ </div>
+ <div class="side">
+  <ol class="steps" id="steps"></ol>
+  <div class="card" id="info" aria-live="polite"></div>
+  <div class="card ctl">
+   <div class="seg" id="shapes" role="group" aria-label="Test shape"></div>
+   <div class="seg" id="qm" role="group" aria-label="Quantization mode"><button data-q="together" aria-pressed="true">Quantize together</button><button data-q="each" aria-pressed="false">Round one by one</button></div>
+   <div><label for="dens">Target edge length</label><input id="dens" type="range" min="0.025" max="0.09" step="0.005" value="0.05"></div>
+   <div class="row"><button class="btn" id="clear">Clear guides</button><button class="btn" id="reset">Reset shape</button></div>
+   <p class="hint">Drag on the plate to draw a guide. It is fixed as a hard constraint on the field and becomes a patch border.</p>
+   <div class="stats" id="stats"></div>
+  </div>
+ </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Four flavours of the same pipeline</h2>
+<p class="lead">Every flavour shares the input cleanup and, except the generative one, the cross field. They part ways at the step that makes the layout globally consistent. That step is where the research has moved most since QEx (2013). The highlighted station in each route is the one that defines the flavour.</p>
+<div class="flv" id="flv"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Two close-ups: the steps that break most often</h2>
+<div class="close">
+<figure>
+<svg viewBox="0 0 520 250" role="img" aria-label="Rounding each separatrix on its own collapses a strip; quantizing all lengths together keeps it.">
+ <g font-family="Inter,sans-serif" font-size="13" fill="#d9cfe0">
+  <text x="16" y="30">Continuous map</text><text x="16" y="110">Rounded one at a time</text><text x="16" y="190">Quantized together</text>
+ </g>
+ <g stroke="#3a2843" stroke-width="1">
+  <path d="M180 14v56M240 14v56M300 14v56M360 14v56M420 14v56M480 14v56"/>
+  <path d="M180 94v56M240 94v56M300 94v56M360 94v56M420 94v56M480 94v56"/>
+  <path d="M180 174v56M240 174v56M300 174v56M360 174v56M420 174v56M480 174v56"/>
+ </g>
+ <g font-family="Inter,sans-serif" font-size="12" fill="#b3a6bd" text-anchor="middle">
+  <text x="180" y="244">0</text><text x="240" y="244">1</text><text x="300" y="244">2</text><text x="360" y="244">3</text><text x="420" y="244">4</text><text x="480" y="244">5</text>
+ </g>
+ <rect x="180" y="20" width="300" height="44" fill="#24162b" stroke="#fff" stroke-width="1.5"/>
+ <rect x="312" y="20" width="12" height="44" fill="#8f7aa8" opacity=".7"/>
+ <path d="M312 20v44M324 20v44" stroke="#7fe0c8" stroke-width="2.5"/>
+ <text x="318" y="12" font-family="Inter,sans-serif" font-size="12" fill="#d9cfe0" text-anchor="middle">u = 2.2 and 2.4</text>
+ <rect x="180" y="100" width="300" height="44" fill="#24162b" stroke="#fff" stroke-width="1.5"/>
+ <path d="M300 100v44" stroke="#ff8fa3" stroke-width="5"/>
+ <text x="306" y="160" font-family="Inter,sans-serif" font-size="12" fill="#ff8fa3">both snap to 2: the strip has zero width</text>
+ <rect x="180" y="180" width="300" height="44" fill="#24162b" stroke="#fff" stroke-width="1.5"/>
+ <rect x="300" y="180" width="60" height="44" fill="#8f7aa8" opacity=".7"/>
+ <path d="M300 180v44M360 180v44" stroke="#7fe0c8" stroke-width="2.5"/>
+ <text x="330" y="207" font-family="Inter,sans-serif" font-size="12" fill="#fff" text-anchor="middle">1</text>
+</svg>
+<figcaption><strong>Quantization.</strong> The parametrization puts edge loops at non-integer positions. Rounding each one on its own can collapse a strip or flip one past another, which gives degenerate or folded quads. Quantized Global Parametrization (2015) and Bi-MDF (2023) instead choose integer lengths for every arc of the T-mesh at once, so all loops add up. Bi-MDF makes this fast enough to run without a commercial solver.</figcaption>
+</figure>
+<figure>
+<svg viewBox="0 0 520 250" role="img" aria-label="QEx finds integer grid points inside the parametrized triangles and connects them along integer iso-lines.">
+ <defs><clipPath id="tris"><path d="M60 214L250 226L170 58ZM250 226L170 58L330 34ZM60 214L170 58L40 60Z"/></clipPath></defs>
+ <g stroke="#3a2843"><path d="M20 30v210M70 30v210M120 30v210M170 30v210M220 30v210M270 30v210M320 30v210"/><path d="M20 40h320M20 90h320M20 140h320M20 190h320M20 240h320"/></g>
+ <path d="M60 214L250 226L170 58ZM250 226L170 58L330 34ZM60 214L170 58L40 60Z" fill="#24162b" stroke="#8f7aa8" stroke-width="1.2"/>
+ <g clip-path="url(#tris)" stroke="#fff" stroke-width="2.2"><path d="M70 30v210M120 30v210M170 30v210M220 30v210M270 30v210M320 30v210M20 40h320M20 90h320M20 140h320M20 190h320"/></g>
+ <g clip-path="url(#tris)" fill="#7fe0c8"><circle cx="70" cy="90" r="4.5"/><circle cx="120" cy="90" r="4.5"/><circle cx="170" cy="90" r="4.5"/><circle cx="220" cy="90" r="4.5"/><circle cx="70" cy="140" r="4.5"/><circle cx="120" cy="140" r="4.5"/><circle cx="170" cy="140" r="4.5"/><circle cx="220" cy="140" r="4.5"/><circle cx="270" cy="90" r="4.5"/><circle cx="70" cy="190" r="4.5"/><circle cx="120" cy="190" r="4.5"/><circle cx="170" cy="190" r="4.5"/><circle cx="220" cy="190" r="4.5"/><circle cx="220" cy="40" r="4.5"/><circle cx="270" cy="40" r="4.5"/><circle cx="320" cy="40" r="4.5"/><circle cx="270" cy="140" r="4.5"/><circle cx="170" cy="40" r="4.5"/></g>
+ <g font-family="Inter,sans-serif" font-size="13" fill="#d9cfe0">
+  <text x="360" y="70">Triangles laid out</text><text x="360" y="88">in (u, v)</text>
+  <text x="360" y="130" fill="#7fe0c8">Integer points</text><text x="360" y="148">become vertices</text>
+  <text x="360" y="190" fill="#fff">Integer iso-lines</text><text x="360" y="208">become edges</text>
+ </g>
+</svg>
+<figcaption><strong>Extraction (QEx).</strong> Once every triangle has integer-aligned (u, v) coordinates, quads are read off. Grid points inside triangles become vertices, and edges follow integer iso-lines from triangle to triangle and across cuts, using the rotation stored on the cut. QEx's contribution was tolerating the small fold-overs and degeneracies real solvers leave. Ray (2025) formalises which of these defects can be repaired, which is groundwork for a more robust extractor.</figcaption>
+</figure>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>What this suggests for QuadGuide</h2>
+<ul class="todo">
+ <li><strong>Make guides first-class in two places.</strong> Use them as hard field constraints, as the plate does, and also as forced patch borders or separatrices. That double role is what makes a stroke turn into a real edge loop instead of a soft hint.</li>
+ <li><strong>Let users move singularities.</strong> Poles decide where loops terminate. Ebke et al. (2016) show interactive singularity moves and connections at about a second per edit.</li>
+ <li><strong>Use Bi-MDF for quantization.</strong> It is fast, needs no commercial solver, and has GPL code (quadwild-bimdf). Get the patch-based route working end to end before the global-parametrization route.</li>
+ <li><strong>Plan the density field from the start.</strong> A sizing field (curvature, user paint) scales the parametrization. Without one, loop spacing is uniform like the slider here.</li>
+ <li><strong>Treat learned fields as a starting point.</strong> NeurCross or CrossGen can give an artist-like initial field that guides then override. Generative models (QuadGPT, Q-MAGIC) are still low-poly and hard to steer.</li>
+ <li><strong>Benchmark against open tools.</strong> Compare with QRemeshify (QuadWild + Bi-MDF), Instant Meshes and QuadriFlow, and with RetopoBench if it is released, on loop count, singularity count, quad quality and Hausdorff error.</li>
+</ul>
+</div></section>
+
+<footer class="band"><div class="wrap">The plate is a 2D teaching model of the patch-based route, recomputed in your browser after every change. The field is a harmonic 4-power field on a 151 × 101 grid. Separatrices and guide extensions are traced together and stop at the first line they hit. The layout graph, the integer edge counts (greedy rounding of a constrained least-squares solve) and the Coons-patch quads are all computed, not drawn. Real tools solve the same steps on triangle meshes in 3D and handle awkward traces with more care.</div></footer>
+
+<script src="app.js"></script>
+</body>
+</html>

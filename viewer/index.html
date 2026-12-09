@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuadGuide 3D Prototype</title>
+<meta name="claude:search" content="A 3D viewer for a patch-based quad remeshing prototype built on libigl. It steps through the stages computed on real triangle meshes: sharp features and guides, cross field, poles and separatrices, patch layout, integer edge counts and the final quad mesh. Rotate and zoom the model and switch between test meshes. Also known as retopology or quadrangulation.">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering result viewer, same look as the 2D explainer
+   IDEA a lab bench: the model on a turntable, the pipeline stages as a stepper beside it
+   PICTURE the live 3D model, coloured by stage (field, traces, patches, quads)
+   COLOUR plum-black ground, white ink, rose for guides and failures, lilac model, mint/sky poles
+   TYPE Inter Tight 300 display + Inter text
+   LAYOUT laptop: title band, then model (2/3) beside steps and numbers (1/3); phone: stacked */
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#fff;--soft:#d9cfe0;--mute:#b3a6bd;--panel:#24162b;--line:#3a2843;--rose:#ff8fa3;--mint:#7fe0c8;--sky:#8fd3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--rose)}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-weight:300;font-size:clamp(32px,4.6vw,50px);max-width:22ch;text-wrap:balance}
+h3{font-weight:600;font-size:20px;margin-bottom:8px}
+.lead{max-width:70ch;color:var(--soft);margin:14px 0 0;font-size:17px}
+.demo{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px}
+.plate{background:#140a18;border:1px solid var(--line);border-radius:10px;align-self:start;position:sticky;top:12px;overflow:hidden}
+.fig{position:relative;aspect-ratio:4/3;min-height:300px}
+.fig canvas{position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:none;cursor:grab}
+.msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:15px;padding:20px;text-align:center}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--soft)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.legend b{display:inline-block;width:18px;height:3px;margin-right:6px;vertical-align:3px;border-radius:2px}
+.side{display:flex;flex-direction:column;gap:14px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+button{font:600 14px Inter,sans-serif;cursor:pointer}
+.seg button{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--rose);color:#2a0d16;border-color:var(--rose)}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.steps button{width:100%;min-height:44px;text-align:left;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--soft);font-size:15px;display:flex;justify-content:space-between;gap:10px}
+.steps button span{font-weight:400;color:var(--mute);font-size:13px}
+.steps button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.steps button[aria-pressed=true] span{color:#4a3a52}
+button:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card p{margin:0 0 10px;color:var(--soft);font-size:15px}
+.card p:last-child{margin-bottom:0}
+.card strong{color:var(--ink)}
+.nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}
+.nums div{display:flex;flex-direction:column}
+.nums dt{font-size:13px;color:var(--mute)}
+.nums dd{margin:0;font:300 26px/1.1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+footer{font-size:13px;color:var(--mute)}
+code{font-size:14px;overflow-wrap:anywhere}
+@media(max-width:900px){.demo{grid-template-columns:minmax(0,1fr)}.plate{position:static}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>The 2D pipeline, ported to real triangle meshes</h1>
+<p class="lead">A C++ prototype built on libigl runs the same patch-based pipeline as the 2D plate, now on triangle meshes. Every stage below is that program’s real output: feature lines and guides, a constrained cross field, poles, separatrices traced as a motorcycle graph, the mesh split along those traces into patches, integer edge counts, and quads. Drag to rotate, scroll or pinch to zoom.</p>
+</div></header>
+<section class="band" style="padding-top:4px"><div class="wrap demo">
+ <div class="plate">
+  <div class="fig" id="fig"><div class="msg" id="msg">Loading model…</div></div>
+  <div class="legend">
+   <span><b style="background:#fff"></b>Sharp feature / trace</span>
+   <span><b style="background:var(--rose)"></b>Guide · unusable patch</span>
+   <span><i style="background:var(--mint)"></i>Valence-3 pole</span>
+   <span><i style="background:var(--sky)"></i>Valence-5 pole</span>
+   <span><i style="background:#fff"></i>Concave corner</span>
+  </div>
+ </div>
+ <div class="side">
+  <div class="seg" id="models" role="group" aria-label="Model"></div>
+  <ol class="steps" id="steps"></ol>
+  <div class="card" id="info" aria-live="polite"></div>
+  <div class="card" id="note"></div>
+  <div class="card"><dl class="nums" id="nums"></dl></div>
+ </div>
+</div></section>
+<footer class="band"><div class="wrap">The program is <code>quadguide3d/</code> in the session’s working folder: about 1,000 lines of C++ using header-only libigl and Eigen. Run <code>quadguide mesh.off --len 0.02 --guides g.txt</code>; it writes the quads as OBJ and every stage as JSON for this page.</div></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const MODELS=[{k:'fandisk',t:'Fandisk (CAD part)',f:'fandisk.json',n:'<strong>Clean, apart from where creases fade out.</strong> 2,210 quads, no triangles, closed surface, 36 irregular vertices. 6 quads are folded and 31 have an angle under 30°, mostly where a crease fades out into the smooth surface (the rose dots).'},{k:'bumpy',t:'Bumpy sphere + 2 guides',f:'bumpy.json',n:'<strong>Clean.</strong> The input triangles were bigger than the quads, so the program first splits each triangle into four. It then solves the field on a lightly smoothed copy of the shape, which leaves 11 poles. Result: 14 patches, 1,461 quads, no triangles, 8 irregular vertices, 2 folded quads and 2 with an angle under 30°. Where the equator guide crosses a spike tip, quads cross it for a few edges.'}];
+const STEPS=[
+ {t:'Input and features',s:'creases + guides',d:'<p><strong>What happens.</strong> Edges whose dihedral angle exceeds 35° become sharp features (white). Guides (rose) are given as vertex ids and joined by shortest edge paths. Both act as hard lines from here on.</p><p><strong>In the code.</strong> <code>markFeatures</code>, <code>addGuides</code>.</p>'},
+ {t:'Cross field',s:'one sparse solve',d:'<p><strong>What happens.</strong> Each triangle gets a cross stored as z = e<sup>4iθ</sup> in its own tangent frame. Neighbouring crosses are compared after parallel transport across the shared edge, and the smoothest field is found with a single complex sparse solve, with faces next to features or guides held fixed. Without any constraints, the program takes the smoothest eigenvector instead.</p><p><strong>In the code.</strong> <code>crossField</code> (libigl <code>local_basis</code>, Eigen <code>SimplicialLDLT</code>).</p>'},
+ {t:'Poles and traces',s:'motorcycle graph',d:'<p><strong>What happens.</strong> A pole’s index is the field’s turning around a vertex plus the angle defect, so cube-like corners count correctly. Separatrices leave each pole along the field directions inside its corner wedges, and concave feature corners and dangling feature ends emit traces too. Traces walk face to face, one face per round, and stop at a feature, at another trace (a T-junction), on top of a parallel trace, or at another pole.</p><p><strong>In the code.</strong> <code>singularities</code>, <code>traceAll</code>.</p>'},
+ {t:'Layout',s:'split mesh + patches',d:'<p><strong>What happens.</strong> Every triangle is split along the trace segments crossing it, with points on edges shared so the mesh stays watertight. Patches are the connected pieces between cut edges. A patch is usable if it is a disk with exactly four corners, judged from exact angle sums. At poles, every sector counts as 90°. Unusable patches are rose.</p><p><strong>In the code.</strong> <code>refine</code>, <code>buildLayout</code>.</p>'},
+ {t:'Quantize',s:'integer edge counts',d:'<p><strong>What happens.</strong> Each arc between nodes gets a whole number of edges (the dots), so that opposite sides of every usable patch match. The steps are a stiff least-squares solve and greedy rounding, then a cost-aware repair. That repair moves ±1 along the cheapest chain of patches, then keeps moving badly sized arcs toward their ideal length while every patch stays matched. The numbers panel compares this against rounding each arc on its own.</p><p><strong>In the code.</strong> <code>quantize</code>.</p>'},
+ {t:'Quads',s:'Tutte map + grid',d:'<p><strong>What happens.</strong> Each usable patch is mapped onto an n × m rectangle with a Tutte embedding, which is guaranteed fold-free. Integer grid points are looked up in that map. Arcs are subdivided once, so neighbouring patches share vertices. Interior vertices are then smoothed and projected back onto the input with libigl’s AABB tree.</p><p><strong>In the code.</strong> <code>fillPatches</code>, <code>smoothQuads</code>.</p>'}
+];
+const S={m:'fandisk',step:5};const cache={};
+const fig=document.getElementById('fig'),msg=document.getElementById('msg');
+let R,scene,cam,ctl,root;
+function init(){
+ R=new THREE.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(2,devicePixelRatio||1));fig.appendChild(R.domElement);
+ scene=new THREE.Scene();cam=new THREE.PerspectiveCamera(35,1,.01,1000);ctl=new THREE.OrbitControls(cam,R.domElement);ctl.enableDamping=true;
+ scene.add(new THREE.HemisphereLight(0xffffff,0x332240,.85));const d=new THREE.DirectionalLight(0xffffff,.65);d.position.set(1,2,1.5);cam.add(d);scene.add(cam);
+ window.__qg={cam,ctl};const ro=new ResizeObserver(size);ro.observe(fig);size();
+ (function loop(){requestAnimationFrame(loop);ctl.update();R.render(scene,cam)})();
+}
+function size(){const w=fig.clientWidth,h=fig.clientHeight;if(!w||!h)return;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+const col=h=>new THREE.Color(h);
+function meshGeo(V,F,colors){const g=new THREE.BufferGeometry();const nf=F.length/3,pos=new Float32Array(nf*9),c=colors?new Float32Array(nf*9):null;
+ for(let f=0;f<nf;f++)for(let k=0;k<3;k++){const v=F[3*f+k];pos.set([V[3*v],V[3*v+1],V[3*v+2]],9*f+3*k);if(c)c.set(colors(f),9*f+3*k)}
+ g.setAttribute('position',new THREE.BufferAttribute(pos,3));if(c)g.setAttribute('color',new THREE.BufferAttribute(c,3));g.computeVertexNormals();return g}
+function surf(geo,opt){return new THREE.Mesh(geo,new THREE.MeshLambertMaterial(Object.assign({color:0xcfc3db,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1},opt)))}
+function lines(arr,color,op){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(arr),3));return new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:op!==undefined,opacity:op??1}))}
+function balls(pts,r){const grp=new THREE.Group();const geo=new THREE.SphereGeometry(r,14,10);for(const p of pts){const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:p.c}));m.position.set(p.x,p.y,p.z);grp.add(m)}return grp}
+function polyl(P){const a=[];for(let i=0;i+5<P.length;i+=3)a.push(P[i],P[i+1],P[i+2],P[i+3],P[i+4],P[i+5]);return a}
+function sampleArc(P,n){const pts=[];for(let i=0;i<P.length;i+=3)pts.push([P[i],P[i+1],P[i+2]]);const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1],pts[i][2]-pts[i-1][2]));
+ const L=cum[cum.length-1],o=[];let j=0;for(let q=1;q<n;q++){const s=L*q/n;while(j<pts.length-2&&cum[j+1]<s)j++;const t=(s-cum[j])/((cum[j+1]-cum[j])||1);o.push(pts[j].map((v,k)=>v+(pts[j+1][k]-v)*t))}return o}
+const PAL=[0x7b5a9a,0x4f7a99,0x9a5a72,0x5a9a84,0x9a8a5a,0x6a5fb0,0x9a5066,0x4f9a96,0xa07a5a,0x5f86b0];
+function build(D){
+ if(root)scene.remove(root);root=new THREE.Group();scene.add(root);
+ const st=S.step,V=D.V,F=D.F;
+ // scale
+ let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(let i=0;i<V.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],V[i+k]);hi[k]=Math.max(hi[k],V[i+k])}
+ const diag=Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]),c=lo.map((v,k)=>(v+hi[k])/2);
+ if(D._cam===undefined){D._cam=1;ctl.target.set(...c);cam.position.set(c[0]+diag*.9,c[1]+diag*.55,c[2]+diag*1.2);cam.near=diag/500;cam.far=diag*20;cam.updateProjectionMatrix()}
+ let el=0;for(let f=0;f<F.length;f+=3){const a=F[f],b=F[f+1];el+=Math.hypot(V[3*a]-V[3*b],V[3*a+1]-V[3*b+1],V[3*a+2]-V[3*b+2])}el/=F.length/3;
+ const fe=[],ge=[];for(let i=0;i<D.feat.length;i+=3){const a=D.feat[i],b=D.feat[i+1],t=D.feat[i+2]?ge:fe;t.push(V[3*a],V[3*a+1],V[3*a+2],V[3*b],V[3*b+1],V[3*b+2])}
+ if(st<=2){root.add(surf(meshGeo(V,F)));}
+ if(st===0){const w=[];for(let f=0;f<F.length;f+=3)for(let k=0;k<3;k++){const a=F[f+k],b=F[f+(k+1)%3];if(a<b)w.push(V[3*a],V[3*a+1],V[3*a+2],V[3*b],V[3*b+1],V[3*b+2])}root.add(lines(w,0x6b5878,.5))}
+ if(st===1){const a=[],L=el*.45;for(let i=0;i<D.cross.length;i+=9){const p=D.cross.slice(i,i+3),d=D.cross.slice(i+3,i+6),n=D.cross.slice(i+6,i+9),e=[n[1]*d[2]-n[2]*d[1],n[2]*d[0]-n[0]*d[2],n[0]*d[1]-n[1]*d[0]],o=n.map(v=>v*el*.03);
+  for(const v of[d,e])a.push(p[0]-v[0]*L+o[0],p[1]-v[1]*L+o[1],p[2]-v[2]*L+o[2],p[0]+v[0]*L+o[0],p[1]+v[1]*L+o[1],p[2]+v[2]*L+o[2])}root.add(lines(a,0x3d2a4a))}
+ if(st===2){const a=[];for(const t of D.traces)a.push(...polyl(t));root.add(lines(a,0xffffff))}
+ if(st===3||st===4){const bad=D.pbad;root.add(surf(meshGeo(D.RV,D.RF,f=>{const p=D.faceP[f];return bad[p]?[1,.56,.64]:col(PAL[p%PAL.length]).toArray()}),{color:0xffffff,vertexColors:true}))}
+ if(st>=3){const a=[];for(const A of D.arcs)a.push(...polyl(A.p));root.add(lines(a,0xffffff))}
+ if(st===4){const p=[];for(const A of D.arcs)for(const q of sampleArc(A.p,A.n))p.push({x:q[0],y:q[1],z:q[2],c:0x1a0f1f});root.add(balls(p,el*.28))}
+ if(st===5){root.add(surf(meshGeo(D.QV,tri(D.Q))));const a=[],Q=D.Q,QV=D.QV;for(let i=0;i<Q.length;i+=4)for(let k=0;k<4;k++){const u=Q[i+k],v=Q[i+(k+1)%4];if(u<v)a.push(QV[3*u],QV[3*u+1],QV[3*u+2],QV[3*v],QV[3*v+1],QV[3*v+2])}root.add(lines(a,0x2a1830))}
+ if(st<=2||st===5){if(fe.length&&st!==5)root.add(lines(fe,0xffffff));if(ge.length)root.add(lines(ge,0xff8fa3))}
+ if(st>=2){const p=[];for(let i=0;i<D.sing.length;i+=4){const v=D.sing[i+3];p.push({x:D.sing[i],y:D.sing[i+1],z:D.sing[i+2],c:v===3?0x7fe0c8:v===5?0x8fd3ff:v===-1?0xffffff:0xff8fa3})}root.add(balls(p,el*.55))}
+}
+function tri(Q){const o=[];for(let i=0;i<Q.length;i+=4)o.push(Q[i],Q[i+1],Q[i+2],Q[i],Q[i+2],Q[i+3]);return o}
+const nums=document.getElementById('nums'),info=document.getElementById('info'),stepsEl=document.getElementById('steps'),modelsEl=document.getElementById('models');
+stepsEl.innerHTML=STEPS.map((s,i)=>`<li><button data-i="${i}" aria-pressed="false">${s.t}<span>${s.s}</span></button></li>`).join('');
+modelsEl.innerHTML=MODELS.map(m=>`<button data-k="${m.k}" aria-pressed="false">${m.t}</button>`).join('');
+function ui(){stepsEl.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.i===S.step));modelsEl.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===S.m));
+ const s=STEPS[S.step];info.innerHTML=`<h3>${s.t}</h3>${s.d}`;document.getElementById('note').innerHTML=`<p>${MODELS.find(x=>x.k===S.m).n}</p>`;const D=cache[S.m];if(!D||!D.stats){nums.innerHTML='';return}const t=D.stats;
+ const rows=[['Input triangles',t.F],['Poles (3 / 5)',`${t.v3} / ${t.v5}`],['Traces',t.traces],['Patches usable',`${t.usable} / ${t.patches}`],['Mismatched, together',t.violT],['Mismatched, one by one',t.violN],['Quads',t.quads],['Irregular vertices',t.irregular]];
+ nums.innerHTML=rows.map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}
+async function load(k){const m=MODELS.find(x=>x.k===k);if(!cache[k]){msg.style.display='grid';msg.textContent='Loading model…';try{const r=await fetch(m.f);if(!r.ok)throw new Error(r.status);cache[k]=await r.json()}catch(e){msg.textContent='Could not load '+m.f+'.';return}}msg.style.display='none';ui();build(cache[k])}
+stepsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.step=+b.dataset.i;ui();if(cache[S.m])build(cache[S.m])});
+modelsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.m=b.dataset.k;ui();load(S.m)});
+if(window.THREE&&THREE.OrbitControls){init();ui();load(S.m)}else msg.textContent='The 3D library did not load.';
+}
+</script>
+</body>
+</html>
